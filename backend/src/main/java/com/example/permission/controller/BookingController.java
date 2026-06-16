@@ -277,10 +277,21 @@ public class BookingController {
         LocalDate checkOutDateEnd = params.get("checkOutDateEnd") != null ?
                 LocalDate.parse(params.get("checkOutDateEnd").toString()) : null;
         String bookingSource = params.get("bookingSource") != null ? params.get("bookingSource").toString() : null;
+        String scope = params.get("scope") != null ? params.get("scope").toString() : "all";
+        List<?> rawIds = (List<?>) params.get("ids");
+        Integer pageNum = params.get("pageNum") != null ? Integer.valueOf(params.get("pageNum").toString()) : null;
+        Integer pageSize = params.get("pageSize") != null ? Integer.valueOf(params.get("pageSize").toString()) : null;
 
-        List<Booking> bookings = bookingService.exportBookings(bookingNo, customerId, customerName,
+        List<Long> ids = new ArrayList<>();
+        if (rawIds != null) {
+            for (Object id : rawIds) {
+                ids.add(Long.valueOf(id.toString()));
+            }
+        }
+
+        List<Booking> bookings = bookingService.exportBookingsWithScope(bookingNo, customerId, customerName,
                 customerPhone, roomTypeId, roomId, roomNumber, status, checkInDateStart, checkInDateEnd,
-                checkOutDateStart, checkOutDateEnd, bookingSource);
+                checkOutDateStart, checkOutDateEnd, bookingSource, scope, ids, pageNum, pageSize);
 
         List<String> exportFields = (List<String>) params.get("exportFields");
         if (exportFields == null || exportFields.isEmpty()) {
@@ -306,7 +317,7 @@ public class BookingController {
 
     @GetMapping("/price/calculate")
     @PreAuthorize("hasAuthority('booking:create')")
-    public Result<BigDecimal> calculatePrice(
+    public Result<Map<String, Object>> calculatePrice(
             @RequestParam Long roomTypeId,
             @RequestParam LocalDate checkInDate,
             @RequestParam LocalDate checkOutDate,
@@ -316,7 +327,7 @@ public class BookingController {
         if (roomType == null) {
             throw new BusinessException("房型不存在");
         }
-        BigDecimal result = bookingService.calculatePrice(roomType, checkInDate, checkOutDate,
+        Map<String, Object> result = bookingService.calculatePriceWithDetails(roomType, checkInDate, checkOutDate,
                 extraBedCount, extraBedPrice);
         return Result.success(result);
     }

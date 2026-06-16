@@ -74,6 +74,38 @@ export const useUserStore = defineStore('user', () => {
     return floorIds.value.includes(floorId)
   }
 
+  const hasRole = (roleKey) => {
+    if (!user.value || !user.value.roles) return false
+    return user.value.roles.some(role => role.roleKey === roleKey)
+  }
+
+  const hasAnyRole = (roleKeys) => {
+    if (!user.value || !user.value.roles) return false
+    return roleKeys.some(key => user.value.roles.some(role => role.roleKey === key))
+  }
+
+  const canSeeCost = computed(() => {
+    if (isAdmin.value) return true
+    if (hasRole('hotel_admin')) return true
+    if (hasRole('frontdesk_manager')) return true
+    if (hasRole('customer_service')) return true
+    return false
+  })
+
+  const canViewAllBookings = computed(() => {
+    if (isAdmin.value) return true
+    if (hasRole('hotel_admin')) return true
+    if (hasRole('frontdesk_manager')) return true
+    if (hasRole('customer_service')) return true
+    if (hasRole('finance_staff')) return true
+    return false
+  })
+
+  const canViewTodayBookingsOnly = computed(() => {
+    if (canViewAllBookings.value) return false
+    return hasRole('receptionist')
+  })
+
   return {
     token,
     user,
@@ -89,6 +121,11 @@ export const useUserStore = defineStore('user', () => {
     logout,
     hasPermission,
     hasAnyPermission,
-    hasFloorPermission
+    hasFloorPermission,
+    hasRole,
+    hasAnyRole,
+    canSeeCost,
+    canViewAllBookings,
+    canViewTodayBookingsOnly
   }
 })

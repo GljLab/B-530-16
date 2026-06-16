@@ -248,7 +248,15 @@
             </el-col>
 
             <el-col :span="8">
-              <el-card v-if="selectedCustomer" class="preference-card" shadow="hover">
+              <el-alert
+                v-if="isBlacklist"
+                title="该客户在黑名单中，无法创建预订"
+                type="error"
+                :closable="false"
+                show-icon
+                class="blacklist-alert"
+              />
+              <el-card v-if="selectedCustomer" class="preference-card" :class="{ 'blacklist-card': isBlacklist }" shadow="hover">
                 <template #header>
                   <div class="pref-header">
                     <span>客户偏好</span>
@@ -820,14 +828,17 @@ const calculatePrice = async () => {
       roomTypeId: selectedRoom.value?.roomTypeId || 1,
       checkinDate: step1Form.checkinDate,
       checkoutDate: step1Form.checkoutDate,
-      extraBedCount: step1Form.extraBedCount
+      extraBedCount: step1Form.extraBedCount,
+      extraBedPrice: roomTypeInfo.extraBedPrice
     }
     const res = await api.booking.calculatePrice(params)
     if (res.code === 200 && res.data) {
       priceDetails.value = res.data.details || []
       if (res.data.roomTypeInfo) {
-        roomTypeInfo.basePrice = res.data.roomTypeInfo.basePrice || roomTypeInfo.basePrice
-        roomTypeInfo.extraBedPrice = res.data.roomTypeInfo.extraBedPrice || roomTypeInfo.extraBedPrice
+        roomTypeInfo.basePrice = res.data.roomTypeInfo.basePrice ?? roomTypeInfo.basePrice
+        roomTypeInfo.weekendPrice = res.data.roomTypeInfo.weekendPrice ?? roomTypeInfo.weekendPrice
+        roomTypeInfo.holidayPrice = res.data.roomTypeInfo.holidayPrice ?? roomTypeInfo.holidayPrice
+        roomTypeInfo.extraBedPrice = res.data.roomTypeInfo.extraBedPrice ?? roomTypeInfo.extraBedPrice
       }
     } else {
       generateMockPriceDetails()
@@ -1057,8 +1068,9 @@ const handleSubmit = async () => {
     const res = await api.booking.create(payload)
     if (res.code === 200) {
       ElMessage.success('创建预订单成功')
-      const bookingId = res.data?.id || res.data
-      router.push(`/booking/detail/${bookingId}`)
+      sessionStorage.removeItem('pendingBooking')
+      localStorage.removeItem('selectedBookingRoom')
+      router.push('/booking/list')
     } else {
       ElMessage.error(res.message || '创建失败')
     }
@@ -1227,6 +1239,15 @@ onMounted(() => {
   &:last-child {
     border-bottom: none;
   }
+}
+
+.blacklist-alert {
+  margin-bottom: 16px;
+}
+
+.blacklist-card {
+  border: 1px solid #f56c6c;
+  box-shadow: 0 2px 12px 0 rgba(245, 108, 108, 0.15);
 }
 
 .preference-card {

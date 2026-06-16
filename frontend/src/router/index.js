@@ -225,6 +225,12 @@ const routes = [
         name: 'BookingCalendar',
         component: () => import('@/views/booking/BookingCalendar.vue'),
         meta: { title: '预订日历', icon: 'Calendar', permission: 'booking:calendar:view' }
+      },
+      {
+        path: 'booking/refund',
+        name: 'RefundManage',
+        component: () => import('@/views/booking/RefundManage.vue'),
+        meta: { title: '退款管理', icon: 'Money', permission: 'booking:refund:approve' }
       }
     ]
   },

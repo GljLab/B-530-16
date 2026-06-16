@@ -124,7 +124,13 @@
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="50" align="center" />
-        <el-table-column prop="bookingNo" label="预订单号" width="160" align="center" />
+        <el-table-column prop="bookingNo" label="预订单号" width="180" align="center">
+          <template #default="{ row }">
+            <el-link type="primary" @click="openDetailDialog(row)">
+              {{ row.bookingNo }}
+            </el-link>
+          </template>
+        </el-table-column>
         <el-table-column prop="customerName" label="客户姓名" width="110" align="center" />
         <el-table-column prop="phone" label="手机号" width="130" align="center" />
         <el-table-column prop="roomTypeName" label="房型" min-width="140" />
@@ -144,23 +150,29 @@
         </el-table-column>
         <el-table-column prop="bookingTime" label="预订时间" width="170" align="center" />
         <el-table-column prop="sourceName" label="预订来源" width="110" align="center" />
-        <el-table-column label="操作" width="280" align="center" fixed="right">
+        <el-table-column label="操作" width="420" align="center" fixed="right">
           <template #default="{ row }">
+            <el-button type="primary" link size="small" @click="openDetailDialog(row)">详情</el-button>
             <template v-if="row.status === 1">
               <el-button v-if="hasPermission('booking:confirm')" type="primary" link size="small" @click="handleConfirm(row)">确认</el-button>
-              <el-button v-if="hasPermission('booking:edit')" type="primary" link size="small" @click="handleEdit(row)">修改</el-button>
+              <el-button v-if="hasPermission('booking:edit')" type="primary" link size="small" @click="openEditDialog(row)">修改</el-button>
+              <el-button v-if="hasPermission('booking:changeRoom')" type="warning" link size="small" @click="openChangeRoomDialog(row)">换房</el-button>
               <el-button v-if="hasPermission('booking:cancel')" type="danger" link size="small" @click="handleCancel(row)">取消</el-button>
             </template>
             <template v-else-if="row.status === 2">
-              <el-button v-if="hasPermission('booking:checkin')" type="success" link size="small" @click="handleCheckin(row)">入住</el-button>
-              <el-button v-if="hasPermission('booking:edit')" type="primary" link size="small" @click="handleEdit(row)">修改</el-button>
+              <el-button v-if="hasPermission('booking:checkin')" type="success" link size="small" @click="openCheckinDialog(row)">入住</el-button>
+              <el-button v-if="hasPermission('booking:edit')" type="primary" link size="small" @click="openEditDialog(row)">修改</el-button>
+              <el-button v-if="hasPermission('booking:changeRoom')" type="warning" link size="small" @click="openChangeRoomDialog(row)">换房</el-button>
               <el-button v-if="hasPermission('booking:cancel')" type="danger" link size="small" @click="handleCancel(row)">取消</el-button>
             </template>
             <template v-else-if="row.status === 3">
-              <el-button v-if="hasPermission('booking:checkin')" type="success" link size="small" @click="handleCheckin(row)">入住</el-button>
-              <el-button v-if="hasPermission('booking:refund')" type="warning" link size="small" @click="handleRefund(row)">退款</el-button>
+              <el-button v-if="hasPermission('booking:checkin')" type="success" link size="small" @click="openCheckinDialog(row)">入住</el-button>
+              <el-button v-if="hasPermission('booking:refund')" type="warning" link size="small" @click="openRefundDialog(row)">退款</el-button>
             </template>
             <template v-else-if="row.status === 4">
+              <el-button type="primary" link size="small" @click="handleViewCheckin(row)">查看入住</el-button>
+            </template>
+            <template v-else-if="row.status === 5">
               <el-button type="primary" link size="small" @click="handleViewCheckin(row)">查看入住</el-button>
             </template>
             <template v-else-if="row.status === 6">
@@ -183,10 +195,45 @@
       </div>
     </el-card>
 
-    <el-dialog v-model="cancelDialogVisible" title="取消预订" width="480px" destroy-on-close>
+    <el-dialog v-model="cancelDialogVisible" title="取消预订" width="560px" destroy-on-close>
+      <el-alert
+        title="取消规则说明"
+        type="info"
+        :closable="false"
+        show-icon
+        class="cancel-rules-alert"
+      >
+        <div class="cancel-rules-list">
+          <div v-for="(rule, idx) in cancelRulesConfig" :key="idx" class="cancel-rule-item">
+            <span class="rule-condition">{{ rule.condition }}：</span>
+            <span class="rule-penalty">{{ rule.penalty }}</span>
+          </div>
+        </div>
+      </el-alert>
+
+      <el-divider />
+
       <el-form ref="cancelFormRef" :model="cancelForm" :rules="cancelRules" label-width="100px">
         <el-form-item label="预订单号">
-          <span>{{ cancelForm.bookingNo }}</span>
+          <span class="form-value">{{ cancelForm.bookingNo }}</span>
+        </el-form-item>
+        <el-form-item label="应付总额">
+          <span class="form-value price">¥{{ cancelForm.totalAmount?.toFixed(2) || '0.00' }}</span>
+        </el-form-item>
+        <el-form-item v-if="cancelPenaltyInfo" label="当前规则">
+          <el-tag :type="cancelPenaltyInfo.penalty > 0 ? 'warning' : 'success'" size="small">
+            {{ cancelPenaltyInfo.rule.condition }} - {{ cancelPenaltyInfo.rule.penalty }}
+          </el-tag>
+        </el-form-item>
+        <el-form-item v-if="cancelPenaltyInfo" label="违约金">
+          <span class="form-value" :class="cancelPenaltyInfo.penalty > 0 ? 'price-up' : 'price-down'">
+            ¥{{ cancelPenaltyInfo.penalty?.toFixed(2) || '0.00' }}
+          </span>
+        </el-form-item>
+        <el-form-item v-if="cancelPenaltyInfo" label="可退金额">
+          <span class="form-value price">
+            ¥{{ Math.max(0, (cancelForm.totalAmount || 0) - (cancelPenaltyInfo.penalty || 0)).toFixed(2) }}
+          </span>
         </el-form-item>
         <el-form-item label="取消原因" prop="reason">
           <el-select v-model="cancelForm.reason" placeholder="请选择取消原因" style="width: 100%">
@@ -196,13 +243,100 @@
             <el-option label="其他原因" value="其他原因" />
           </el-select>
         </el-form-item>
-        <el-form-item label="备注" prop="remark">
-          <el-input v-model="cancelForm.remark" type="textarea" :rows="3" placeholder="请输入备注" />
+        <el-form-item label="收取违约金">
+          <el-switch v-model="cancelForm.chargePenalty" />
+        </el-form-item>
+        <el-form-item v-if="cancelForm.chargePenalty" label="违约金金额">
+          <el-input-number
+            v-model="cancelForm.penaltyAmount"
+            :min="0"
+            :precision="2"
+            :step="10"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="详细说明" prop="remark">
+          <el-input v-model="cancelForm.remark" type="textarea" :rows="3" placeholder="请输入详细说明" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="cancelDialogVisible = false">取消</el-button>
         <el-button type="danger" :loading="cancelSaving" @click="handleConfirmCancel">确认取消</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="refundDialogVisible" title="申请退款" width="520px" destroy-on-close>
+      <el-form ref="refundFormRef" :model="refundForm" :rules="refundRules" label-width="120px">
+        <el-form-item label="预订单号">
+          <span class="form-value">{{ refundForm.bookingNo }}</span>
+        </el-form-item>
+        <el-form-item label="已付金额">
+          <span class="form-value price">¥{{ refundForm.paidAmount?.toFixed(2) || '0.00' }}</span>
+        </el-form-item>
+        <el-form-item label="违约扣款">
+          <span class="form-value price-up">¥{{ refundForm.cancelPenalty?.toFixed(2) || '0.00' }}</span>
+        </el-form-item>
+        <el-form-item label="应退金额">
+          <span class="form-value price">¥{{ Math.max(0, (refundForm.paidAmount || 0) - (refundForm.cancelPenalty || 0)).toFixed(2) }}</span>
+        </el-form-item>
+        <el-divider />
+        <el-form-item label="退款原因" prop="refundReason">
+          <el-select v-model="refundForm.refundReason" placeholder="请选择退款原因" style="width: 100%">
+            <el-option v-for="reason in refundReasons" :key="reason.value" :label="reason.label" :value="reason.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="退款金额" prop="refundAmount">
+          <el-input-number
+            v-model="refundForm.refundAmount"
+            :min="0.01"
+            :max="refundForm.paidAmount"
+            :precision="2"
+            :step="10"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="退款说明" prop="refundRemark">
+          <el-input v-model="refundForm.refundRemark" type="textarea" :rows="3" placeholder="请输入退款说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="refundDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="refundSaving" @click="handleRefund">提交申请</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="checkinDialogVisible" title="办理入住" width="480px" destroy-on-close>
+      <el-form ref="checkinFormRef" :model="checkinForm" :rules="checkinRules" label-width="100px">
+        <el-form-item label="预订单号">
+          <span class="form-value">{{ checkinForm.bookingNo }}</span>
+        </el-form-item>
+        <el-form-item v-if="currentCheckinBooking" label="客户姓名">
+          <span class="form-value">{{ currentCheckinBooking.customerName || '-' }}</span>
+        </el-form-item>
+        <el-form-item v-if="currentCheckinBooking" label="房间信息">
+          <span class="form-value">
+            {{ currentCheckinBooking.roomTypeName || '-' }} - {{ currentCheckinBooking.roomNo || '-' }}
+          </span>
+        </el-form-item>
+        <el-form-item v-if="currentCheckinBooking" label="入住日期">
+          <span class="form-value">
+            {{ currentCheckinBooking.checkinDate || '-' }} 至 {{ currentCheckinBooking.checkoutDate || '-' }}
+          </span>
+        </el-form-item>
+        <el-form-item label="入住时间" prop="checkInTime">
+          <el-date-picker
+            v-model="checkinForm.checkInTime"
+            type="datetime"
+            placeholder="请选择入住时间"
+            format="YYYY-MM-DD HH:mm"
+            value-format="YYYY-MM-DDTHH:mm"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="checkinDialogVisible = false">取消</el-button>
+        <el-button type="success" :loading="checkinSaving" @click="handleCheckin">确认入住</el-button>
       </template>
     </el-dialog>
 
@@ -226,6 +360,244 @@
         <el-button type="primary" :loading="exportSaving" @click="handleExport">确认导出</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="editDialogVisible"
+      title="修改预订"
+      width="680px"
+      destroy-on-close
+    >
+      <el-form
+        ref="editFormRef"
+        :model="editForm"
+        :rules="editRules"
+        label-width="110px"
+        label-position="right"
+      >
+        <el-alert
+          v-if="currentEditBooking"
+          :title="`修改预订单：${currentEditBooking.bookingNo}`"
+          type="info"
+          :closable="false"
+          class="edit-alert"
+        />
+        <el-divider content-position="left">入住信息</el-divider>
+        <el-row :gutter="24">
+          <el-col :span="12">
+            <el-form-item label="入住日期" prop="checkInDate">
+              <el-date-picker
+                v-model="editForm.checkInDate"
+                type="date"
+                placeholder="请选择入住日期"
+                style="width: 100%"
+                value-format="YYYY-MM-DD"
+                @change="handleEditDateChange"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="退房日期" prop="checkOutDate">
+              <el-date-picker
+                v-model="editForm.checkOutDate"
+                type="date"
+                placeholder="请选择退房日期"
+                style="width: 100%"
+                value-format="YYYY-MM-DD"
+                @change="handleEditDateChange"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="24">
+          <el-col :span="8">
+            <el-form-item label="入住人数" prop="guestCount">
+              <el-input-number
+                v-model="editForm.guestCount"
+                :min="1"
+                :max="10"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="加床数量" prop="extraBedCount">
+              <el-input-number
+                v-model="editForm.extraBedCount"
+                :min="0"
+                :max="3"
+                style="width: 100%"
+                @change="handleEditDateChange"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="入住天数">
+              <el-input :model-value="`${editStayDays}晚`" disabled />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-divider content-position="left">入住人信息</el-divider>
+        <el-row :gutter="24">
+          <el-col :span="12">
+            <el-form-item label="入住人姓名" prop="guestNames">
+              <el-input
+                v-model="editForm.guestNames"
+                placeholder="请输入入住人姓名"
+                maxlength="50"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="联系电话" prop="guestPhone">
+              <el-input
+                v-model="editForm.guestPhone"
+                placeholder="请输入联系电话"
+                maxlength="11"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-divider content-position="left">其他信息</el-divider>
+        <el-row :gutter="24">
+          <el-col :span="12">
+            <el-form-item label="预计到店时间">
+              <el-time-picker
+                v-model="editForm.expectedArrivalTime"
+                placeholder="请选择预计到店时间"
+                style="width: 100%"
+                value-format="HH:mm"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="特殊要求">
+          <el-input
+            v-model="editForm.specialRequirements"
+            type="textarea"
+            :rows="3"
+            placeholder="请输入特殊要求（如高楼层、无烟房等）"
+            maxlength="300"
+            show-word-limit
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="handleEdit">
+          确认修改
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="changeRoomDialogVisible"
+      title="更换房间"
+      width="800px"
+      destroy-on-close
+    >
+      <div v-loading="roomQueryLoading">
+        <el-alert
+          v-if="currentChangeRoomBooking"
+          :title="`为预订单「${currentChangeRoomBooking.bookingNo}」更换房间`"
+          type="warning"
+          :closable="false"
+          class="change-room-alert"
+        >
+          <template #default>
+            <span>原房间：{{ currentChangeRoomBooking.roomNumber || '-' }} ({{ currentChangeRoomBooking.roomTypeName || '-' }})</span>
+            <span style="margin-left: 20px;">原房价：¥{{ (currentChangeRoomBooking.roomPrice || 0).toFixed(2) }}/晚</span>
+          </template>
+        </el-alert>
+
+        <el-row :gutter="16" style="margin-top: 16px;">
+          <el-col :span="24">
+            <el-button type="primary" @click="queryAvailableRoomsForChange">
+              <el-icon><Refresh /></el-icon>刷新可用房间
+            </el-button>
+          </el-col>
+        </el-row>
+
+        <div v-if="availableRooms.length > 0" style="margin-top: 16px;">
+          <el-table
+            :data="availableRooms"
+            border
+            stripe
+            @selection-change="handleRoomSelectionChange"
+            style="width: 100%"
+          >
+            <el-table-column type="selection" width="50" align="center" />
+            <el-table-column prop="roomNumber" label="房号" width="100" align="center" />
+            <el-table-column prop="roomTypeName" label="房型" min-width="140" />
+            <el-table-column prop="floorName" label="楼层" width="100" align="center" />
+            <el-table-column prop="bedType" label="床型" width="100" align="center" />
+            <el-table-column label="房价(元/晚)" width="120" align="right">
+              <template #default="{ row }">
+                ¥{{ (row.basePrice || row.price || 0).toFixed(2) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="单日差价" width="120" align="right">
+              <template #default="{ row }">
+                <span :class="row.priceDiff > 0 ? 'price-up' : row.priceDiff < 0 ? 'price-down' : ''">
+                  {{ row.priceDiff > 0 ? '+' : '' }}{{ row.priceDiff.toFixed(2) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="100" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
+                  {{ row.status === 1 ? '空闲' : '不可用' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div v-if="selectedNewRoom" class="price-diff-info">
+            <el-row :gutter="16">
+              <el-col :span="6">
+                <span class="info-label">原房价：</span>
+                <span class="info-value">¥{{ (currentChangeRoomBooking?.roomPrice || 0).toFixed(2) }}/晚</span>
+              </el-col>
+              <el-col :span="2">
+                <span class="info-arrow">→</span>
+              </el-col>
+              <el-col :span="6">
+                <span class="info-label">新房价：</span>
+                <span class="info-value">¥{{ (selectedNewRoom.basePrice || selectedNewRoom.price || 0).toFixed(2) }}/晚</span>
+              </el-col>
+              <el-col :span="10" class="total-diff-col">
+                <span class="info-label">总价差：</span>
+                <span class="info-value" :class="calculateTotalPriceDiff > 0 ? 'price-up' : calculateTotalPriceDiff < 0 ? 'price-down' : ''">
+                  {{ calculateTotalPriceDiff > 0 ? '+' : '' }}¥{{ calculateTotalPriceDiff.toFixed(2) }}
+                </span>
+                <el-tag size="small" type="info" style="margin-left: 8px;">
+                  {{ currentChangeRoomBooking?.days || 0 }}晚
+                </el-tag>
+              </el-col>
+            </el-row>
+          </div>
+        </div>
+
+        <el-empty v-else-if="!roomQueryLoading" description="暂无可用房间" :image-size="80" />
+      </div>
+      <template #footer>
+        <el-button @click="changeRoomDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="changeRoomSaving"
+          :disabled="!selectedNewRoom"
+          @click="handleChangeRoom"
+        >
+          确认换房
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <BookingDetailDialog
+      v-model="detailDialogVisible"
+      :booking-id="currentBookingId"
+      :default-tab="detailDefaultTab"
+      @closed="handleDetailClosed"
+    />
   </div>
 </template>
 
@@ -237,6 +609,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import api from '@/api'
+import BookingDetailDialog from './BookingDetailDialog.vue'
 
 const userStore = useUserStore()
 const hasPermission = (p) => userStore.hasPermission(p)
@@ -433,8 +806,152 @@ const handleBatchConfirm = async () => {
   } catch {}
 }
 
-const handleEdit = (row) => {
-  ElMessage.info('修改预订功能待开发')
+const editDialogVisible = ref(false)
+const editSaving = ref(false)
+const editFormRef = ref(null)
+const currentEditBooking = ref(null)
+const editForm = reactive({
+  checkInDate: '',
+  checkOutDate: '',
+  guestCount: 1,
+  guestNames: '',
+  guestPhone: '',
+  extraBedCount: 0,
+  specialRequirements: '',
+  expectedArrivalTime: ''
+})
+
+const editRules = {
+  checkInDate: [{ required: true, message: '请选择入住日期', trigger: 'change' }],
+  checkOutDate: [{ required: true, message: '请选择退房日期', trigger: 'change' }],
+  guestCount: [{ required: true, message: '请输入入住人数', trigger: 'change' }],
+  guestNames: [{ required: true, message: '请输入入住人姓名', trigger: 'blur' }],
+  guestPhone: [
+    { required: true, message: '请输入联系电话', trigger: 'blur' },
+    { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+  ]
+}
+
+const editStayDays = computed(() => {
+  if (!editForm.checkInDate || !editForm.checkOutDate) return 0
+  const start = new Date(editForm.checkInDate)
+  const end = new Date(editForm.checkOutDate)
+  return Math.max(0, Math.ceil((end - start) / (1000 * 60 * 60 * 24)))
+})
+
+const openEditDialog = async (row) => {
+  currentEditBooking.value = { ...row }
+  try {
+    const res = await api.booking.get(row.id)
+    if (res.code === 200 && res.data) {
+      const booking = res.data.booking || res.data
+      editForm.checkInDate = booking.checkInDate || booking.checkinDate || ''
+      editForm.checkOutDate = booking.checkOutDate || booking.checkoutDate || ''
+      editForm.guestCount = booking.guestCount || 1
+      editForm.guestNames = booking.guestNames || ''
+      editForm.guestPhone = booking.guestPhone || ''
+      editForm.extraBedCount = booking.extraBedCount || 0
+      editForm.specialRequirements = booking.specialRequirements || booking.specialRequest || ''
+      editForm.expectedArrivalTime = booking.expectedArrivalTime || ''
+    } else {
+      editForm.checkInDate = row.checkInDate || row.checkinDate || ''
+      editForm.checkOutDate = row.checkOutDate || row.checkoutDate || ''
+      editForm.guestCount = row.guestCount || 1
+      editForm.guestNames = row.customerName || ''
+      editForm.guestPhone = row.phone || ''
+      editForm.extraBedCount = row.extraBedCount || 0
+      editForm.specialRequirements = ''
+      editForm.expectedArrivalTime = ''
+    }
+  } catch {
+    editForm.checkInDate = row.checkInDate || row.checkinDate || ''
+    editForm.checkOutDate = row.checkOutDate || row.checkoutDate || ''
+    editForm.guestCount = row.guestCount || 1
+    editForm.guestNames = row.customerName || ''
+    editForm.guestPhone = row.phone || ''
+    editForm.extraBedCount = row.extraBedCount || 0
+    editForm.specialRequirements = ''
+    editForm.expectedArrivalTime = ''
+  }
+  editDialogVisible.value = true
+}
+
+const handleEditDateChange = async () => {
+  if (editForm.checkInDate && editForm.checkOutDate && editStayDays.value > 0 && currentEditBooking.value) {
+    try {
+      const res = await api.booking.calculatePrice({
+        roomTypeId: currentEditBooking.value.roomTypeId,
+        checkinDate: editForm.checkInDate,
+        checkoutDate: editForm.checkOutDate,
+        extraBedCount: editForm.extraBedCount
+      })
+      if (res.code === 200 && res.data) {
+        ElMessage.success(`价格已重新计算，总价：¥${res.data.totalPrice || 0}`)
+      }
+    } catch {}
+  }
+}
+
+const handleEdit = async () => {
+  if (!currentEditBooking.value) return
+  const valid = await editFormRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  if (editStayDays.value <= 0) {
+    ElMessage.warning('退房日期必须晚于入住日期')
+    return
+  }
+
+  const changedFields = {}
+  const booking = currentEditBooking.value
+
+  if (editForm.checkInDate !== (booking.checkInDate || booking.checkinDate)) {
+    changedFields.checkInDate = editForm.checkInDate
+  }
+  if (editForm.checkOutDate !== (booking.checkOutDate || booking.checkoutDate)) {
+    changedFields.checkOutDate = editForm.checkOutDate
+  }
+  if (editForm.guestCount !== booking.guestCount) {
+    changedFields.guestCount = editForm.guestCount
+  }
+  if (editForm.guestNames !== booking.guestNames) {
+    changedFields.guestNames = editForm.guestNames
+  }
+  if (editForm.guestPhone !== booking.guestPhone) {
+    changedFields.guestPhone = editForm.guestPhone
+  }
+  if (editForm.extraBedCount !== booking.extraBedCount) {
+    changedFields.extraBedCount = editForm.extraBedCount
+  }
+  if (editForm.specialRequirements !== (booking.specialRequirements || booking.specialRequest)) {
+    changedFields.specialRequirements = editForm.specialRequirements
+  }
+  if (editForm.expectedArrivalTime !== booking.expectedArrivalTime) {
+    changedFields.expectedArrivalTime = editForm.expectedArrivalTime
+  }
+
+  if (Object.keys(changedFields).length === 0) {
+    ElMessage.info('没有检测到修改内容')
+    return
+  }
+
+  editSaving.value = true
+  try {
+    const res = await api.booking.update(currentEditBooking.value.id, {
+      changedFields
+    })
+    if (res.code === 200) {
+      ElMessage.success('修改成功')
+      editDialogVisible.value = false
+      await loadBookings()
+    } else {
+      ElMessage.error(res.message || '修改失败')
+    }
+  } catch {
+    ElMessage.error('修改失败，请重试')
+  } finally {
+    editSaving.value = false
+  }
 }
 
 const cancelDialogVisible = ref(false)
@@ -443,18 +960,53 @@ const cancelFormRef = ref(null)
 const cancelForm = reactive({
   id: null,
   bookingNo: '',
+  checkInDate: '',
+  totalAmount: 0,
   reason: '',
-  remark: ''
+  remark: '',
+  chargePenalty: false,
+  penaltyAmount: 0
 })
 const cancelRules = {
   reason: [{ required: true, message: '请选择取消原因', trigger: 'change' }]
 }
 
+const cancelRulesConfig = [
+  { condition: '提前3天及以上', penalty: '全额退款', description: '提前3天以上取消预订，不收取违约金' },
+  { condition: '提前1-2天', penalty: '扣首晚房费', description: '提前1-2天取消预订，收取首晚房费作为违约金' },
+  { condition: '当日取消', penalty: '不予退款', description: '入住当日取消预订，不予退款' }
+]
+
+const cancelPenaltyInfo = computed(() => {
+  if (!cancelForm.checkInDate) return null
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const checkIn = new Date(cancelForm.checkInDate)
+  checkIn.setHours(0, 0, 0, 0)
+  const diffDays = Math.ceil((checkIn - today) / (1000 * 60 * 60 * 24))
+  
+  if (diffDays >= 3) {
+    return { rule: cancelRulesConfig[0], penalty: 0 }
+  } else if (diffDays >= 1 && diffDays <= 2) {
+    const firstNightPrice = cancelForm.totalAmount / (currentCancelBooking?.days || 1)
+    return { rule: cancelRulesConfig[1], penalty: Math.round(firstNightPrice * 100) / 100 }
+  } else {
+    return { rule: cancelRulesConfig[2], penalty: cancelForm.totalAmount }
+  }
+})
+
+const currentCancelBooking = ref(null)
+
 const handleCancel = (row) => {
+  currentCancelBooking.value = { ...row }
   cancelForm.id = row.id
   cancelForm.bookingNo = row.bookingNo
+  cancelForm.checkInDate = row.checkInDate || row.checkinDate || ''
+  cancelForm.totalAmount = row.totalAmount || 0
   cancelForm.reason = ''
   cancelForm.remark = ''
+  cancelForm.chargePenalty = cancelPenaltyInfo.value?.penalty > 0
+  cancelForm.penaltyAmount = cancelPenaltyInfo.value?.penalty || 0
   cancelDialogVisible.value = true
 }
 
@@ -465,7 +1017,9 @@ const handleConfirmCancel = async () => {
   try {
     const res = await api.booking.cancel(cancelForm.id, {
       reason: cancelForm.reason,
-      remark: cancelForm.remark
+      cancelDetail: cancelForm.remark,
+      chargePenalty: cancelForm.chargePenalty,
+      penaltyAmount: cancelForm.chargePenalty ? cancelForm.penaltyAmount : 0
     })
     if (res.code === 200) {
       ElMessage.success('取消成功')
@@ -482,20 +1036,134 @@ const handleConfirmCancel = async () => {
   }
 }
 
-const handleCheckin = (row) => {
-  ElMessage.info('入住功能待开发')
+const checkinDialogVisible = ref(false)
+const checkinSaving = ref(false)
+const checkinFormRef = ref(null)
+const currentCheckinBooking = ref(null)
+const checkinForm = reactive({
+  id: null,
+  bookingNo: '',
+  checkInTime: ''
+})
+
+const checkinRules = {
+  checkInTime: [{ required: true, message: '请选择入住时间', trigger: 'change' }]
 }
 
-const handleRefund = (row) => {
-  ElMessage.info('退款功能待开发')
+const openCheckinDialog = (row) => {
+  currentCheckinBooking.value = { ...row }
+  checkinForm.id = row.id
+  checkinForm.bookingNo = row.bookingNo
+  const now = new Date()
+  checkinForm.checkInTime = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  checkinDialogVisible.value = true
+}
+
+const handleCheckin = async () => {
+  const valid = await checkinFormRef.value.validate().catch(() => false)
+  if (!valid) return
+  checkinSaving.value = true
+  try {
+    const res = await api.booking.checkin(checkinForm.id, {
+      checkInTime: checkinForm.checkInTime
+    })
+    if (res.code === 200) {
+      ElMessage.success('办理入住成功')
+      checkinDialogVisible.value = false
+      await loadBookings()
+      await loadTodayStats()
+    } else {
+      ElMessage.error(res.message || '办理入住失败')
+    }
+  } catch {
+    ElMessage.error('办理入住失败，请重试')
+  } finally {
+    checkinSaving.value = false
+  }
+}
+
+const refundDialogVisible = ref(false)
+const refundSaving = ref(false)
+const refundFormRef = ref(null)
+const currentRefundBooking = ref(null)
+const refundForm = reactive({
+  bookingId: null,
+  bookingNo: '',
+  paidAmount: 0,
+  cancelPenalty: 0,
+  refundReason: '',
+  refundAmount: 0,
+  refundRemark: ''
+})
+
+const refundRules = {
+  refundReason: [{ required: true, message: '请选择退款原因', trigger: 'change' }],
+  refundAmount: [{ required: true, message: '请输入退款金额', trigger: 'blur' }],
+  refundRemark: [{ required: true, message: '请输入退款说明', trigger: 'blur' }]
+}
+
+const refundReasons = [
+  { value: '1', label: '客户取消' },
+  { value: '2', label: '重复支付' },
+  { value: '3', label: '金额错误' },
+  { value: '4', label: '其他原因' }
+]
+
+const refundStatusLabel = (status) => {
+  const map = { 1: '待审批', 2: '已审批', 3: '已退款', 4: '已拒绝' }
+  return map[status] || '未知'
+}
+
+const openRefundDialog = async (row) => {
+  currentRefundBooking.value = { ...row }
+  refundForm.bookingId = row.id
+  refundForm.bookingNo = row.bookingNo
+  refundForm.paidAmount = row.paidAmount || 0
+  refundForm.cancelPenalty = row.cancelPenalty || 0
+  refundForm.refundAmount = Math.max(0, (row.paidAmount || 0) - (row.cancelPenalty || 0))
+  refundForm.refundReason = ''
+  refundForm.refundRemark = ''
+  refundDialogVisible.value = true
+}
+
+const handleRefund = async () => {
+  const valid = await refundFormRef.value.validate().catch(() => false)
+  if (!valid) return
+  if (refundForm.refundAmount <= 0) {
+    ElMessage.warning('退款金额必须大于0')
+    return
+  }
+  if (refundForm.refundAmount > refundForm.paidAmount) {
+    ElMessage.warning('退款金额不能大于已付金额')
+    return
+  }
+  refundSaving.value = true
+  try {
+    const res = await api.booking.applyRefund(refundForm.bookingId, {
+      refundReason: refundForm.refundReason,
+      refundAmount: refundForm.refundAmount,
+      refundRemark: refundForm.refundRemark
+    })
+    if (res.code === 200) {
+      ElMessage.success('退款申请提交成功，等待审批')
+      refundDialogVisible.value = false
+      await loadBookings()
+    } else {
+      ElMessage.error(res.message || '提交失败')
+    }
+  } catch {
+    ElMessage.error('提交失败，请重试')
+  } finally {
+    refundSaving.value = false
+  }
 }
 
 const handleViewCheckin = (row) => {
-  ElMessage.info('查看入住功能待开发')
+  openDetailDialog(row, 'statusLogs')
 }
 
 const handleViewCancel = (row) => {
-  ElMessage.info('查看取消功能待开发')
+  openDetailDialog(row, 'changeLogs')
 }
 
 const exportDialogVisible = ref(false)
@@ -505,15 +1173,122 @@ const exportForm = reactive({
   exportFields: ['bookingNo', 'customerName', 'phone', 'roomTypeName', 'checkinDate', 'checkoutDate', 'totalAmount', 'status']
 })
 
+const detailDialogVisible = ref(false)
+const currentBookingId = ref(null)
+const detailDefaultTab = ref('basic')
+
+const openDetailDialog = (row, tab = 'basic') => {
+  currentBookingId.value = row.id
+  detailDefaultTab.value = tab
+  detailDialogVisible.value = true
+}
+
+const handleDetailClosed = () => {
+  currentBookingId.value = null
+}
+
+const changeRoomDialogVisible = ref(false)
+const changeRoomSaving = ref(false)
+const currentChangeRoomBooking = ref(null)
+const availableRooms = ref([])
+const selectedNewRoom = ref(null)
+const roomQueryLoading = ref(false)
+
+const openChangeRoomDialog = (row) => {
+  currentChangeRoomBooking.value = { ...row }
+  availableRooms.value = []
+  selectedNewRoom.value = null
+  changeRoomDialogVisible.value = true
+  queryAvailableRoomsForChange()
+}
+
+const queryAvailableRoomsForChange = async () => {
+  if (!currentChangeRoomBooking.value) return
+  roomQueryLoading.value = true
+  try {
+    const booking = currentChangeRoomBooking.value
+    const res = await api.booking.roomQuery({
+      checkinDate: booking.checkInDate || booking.checkinDate,
+      checkoutDate: booking.checkOutDate || booking.checkoutDate,
+      roomTypeId: booking.roomTypeId
+    })
+    if (res.code === 200) {
+      const rooms = res.data || []
+      availableRooms.value = rooms
+        .filter(r => r.id !== booking.roomId)
+        .map(r => ({
+          ...r,
+          priceDiff: (r.basePrice || r.price || 0) - (booking.roomPrice || 0)
+        }))
+    } else {
+      ElMessage.error(res.message || '查询可用房间失败')
+    }
+  } catch {
+    ElMessage.error('查询可用房间失败')
+  } finally {
+    roomQueryLoading.value = false
+  }
+}
+
+const handleRoomSelectionChange = (selection) => {
+  selectedNewRoom.value = selection[0] || null
+}
+
+const calculateTotalPriceDiff = computed(() => {
+  if (!selectedNewRoom.value || !currentChangeRoomBooking.value) return 0
+  const days = currentChangeRoomBooking.value.days || 1
+  return selectedNewRoom.value.priceDiff * days
+})
+
+const handleChangeRoom = async () => {
+  if (!selectedNewRoom.value || !currentChangeRoomBooking.value) {
+    ElMessage.warning('请选择要更换的房间')
+    return
+  }
+  changeRoomSaving.value = true
+  try {
+    const res = await api.booking.changeRoom(currentChangeRoomBooking.value.id, {
+      newRoomId: selectedNewRoom.value.id
+    })
+    if (res.code === 200) {
+      const data = res.data || {}
+      let msg = '换房成功'
+      if (data.priceDiff !== undefined && data.priceDiff !== 0) {
+        const diff = Number(data.priceDiff)
+        if (diff > 0) {
+          msg += `，需补差价：¥${diff.toFixed(2)}`
+        } else {
+          msg += `，退还差价：¥${Math.abs(diff).toFixed(2)}`
+        }
+      }
+      ElMessage.success(msg)
+      changeRoomDialogVisible.value = false
+      await loadBookings()
+    } else {
+      ElMessage.error(res.message || '换房失败')
+    }
+  } catch {
+    ElMessage.error('换房失败，请重试')
+  } finally {
+    changeRoomSaving.value = false
+  }
+}
+
 const openExportDialog = () => {
   exportForm.scope = 'current'
   exportDialogVisible.value = true
 }
 
 const handleExport = async () => {
+  if (exportForm.scope === 'selected' && (!selectedRows.value || selectedRows.value.length === 0)) {
+    ElMessage.warning('请先选择要导出的预订单')
+    return
+  }
   exportSaving.value = true
   try {
-    let params = {
+    const params = {
+      ...queryParams,
+      scope: exportForm.scope,
       exportFields: exportForm.exportFields
     }
     if (exportForm.scope === 'current') {
@@ -648,5 +1423,76 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+.edit-alert {
+  margin-bottom: 16px;
+}
+
+.change-room-alert {
+  margin-bottom: 16px;
+}
+
+.price-diff-info {
+  margin-top: 16px;
+  padding: 16px;
+  background: #f8f9fa;
+  border-radius: 8px;
+}
+
+.info-label {
+  color: #909399;
+  margin-right: 4px;
+}
+
+.info-value {
+  font-weight: 600;
+  color: #303133;
+}
+
+.info-arrow {
+  color: #909399;
+  font-size: 18px;
+}
+
+.total-diff-col {
+  text-align: right;
+}
+
+.price-up {
+  color: #f56c6c;
+  font-weight: 600;
+}
+
+.price-down {
+  color: #67c23a;
+  font-weight: 600;
+}
+
+.cancel-rules-alert {
+  margin-bottom: 16px;
+}
+
+.cancel-rules-list {
+  margin-top: 8px;
+}
+
+.cancel-rule-item {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
+.rule-condition {
+  color: #606266;
+}
+
+.rule-penalty {
+  color: #409eff;
+  font-weight: 500;
+}
+
+.form-value {
+  color: #303133;
+  font-weight: 500;
 }
 </style>

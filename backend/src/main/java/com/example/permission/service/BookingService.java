@@ -213,6 +213,91 @@ public class BookingService {
         return total.setScale(2, RoundingMode.HALF_UP);
     }
 
+    public Map<String, Object> calculatePriceWithDetails(RoomType roomType, LocalDate checkInDate,
+                                                         LocalDate checkOutDate, Integer extraBedCount,
+                                                         BigDecimal extraBedPrice) {
+        if (roomType == null || checkInDate == null || checkOutDate == null) {
+            throw new BusinessException("房型和日期不能为空");
+        }
+        if (checkOutDate.isBefore(checkInDate) || checkOutDate.isEqual(checkInDate)) {
+            throw new BusinessException("退房日期必须晚于入住日期");
+        }
+
+        List<Map<String, Object>> details = new ArrayList<>();
+        BigDecimal roomTotal = BigDecimal.ZERO;
+        LocalDate currentDate = checkInDate;
+        DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+        String[] weekdays = {"日", "一", "二", "三", "四", "五", "六"};
+
+        while (currentDate.isBefore(checkOutDate)) {
+            DayOfWeek dayOfWeek = currentDate.getDayOfWeek();
+            BigDecimal dayPrice;
+            String dayType;
+            String description;
+            if (dayOfWeek == DayOfWeek.SATURDAY || dayOfWeek == DayOfWeek.SUNDAY) {
+                dayPrice = roomType.getWeekendPrice() != null ? roomType.getWeekendPrice() : roomType.getBasePrice();
+                dayType = "周末";
+                description = "周末房价";
+            } else {
+                dayPrice = roomType.getBasePrice() != null ? roomType.getBasePrice() : BigDecimal.ZERO;
+                dayType = "平日";
+                description = "平日房价";
+            }
+
+            Map<String, Object> roomDetail = new HashMap<>();
+            roomDetail.put("date", currentDate.format(dateFormatter));
+            roomDetail.put("weekday", "周" + weekdays[dayOfWeek.getValue() % 7]);
+            roomDetail.put("type", "room");
+            roomDetail.put("dayType", dayType);
+            roomDetail.put("description", description);
+            roomDetail.put("price", dayPrice.setScale(2, RoundingMode.HALF_UP));
+            details.add(roomDetail);
+
+            roomTotal = roomTotal.add(dayPrice);
+
+            if (extraBedCount != null && extraBedCount > 0 && extraBedPrice != null) {
+                BigDecimal extraBedDayPrice = extraBedPrice.multiply(BigDecimal.valueOf(extraBedCount));
+                Map<String, Object> extraBedDetail = new HashMap<>();
+                extraBedDetail.put("date", currentDate.format(dateFormatter));
+                extraBedDetail.put("weekday", "周" + weekdays[dayOfWeek.getValue() % 7]);
+                extraBedDetail.put("type", "extraBed");
+                extraBedDetail.put("dayType", dayType);
+                extraBedDetail.put("description", "加床" + extraBedCount + "张");
+                extraBedDetail.put("price", extraBedDayPrice.setScale(2, RoundingMode.HALF_UP));
+                details.add(extraBedDetail);
+            }
+
+            currentDate = currentDate.plusDays(1);
+        }
+
+        int days = (int) java.time.temporal.ChronoUnit.DAYS.between(checkInDate, checkOutDate);
+        BigDecimal extraBedTotal = BigDecimal.ZERO;
+        if (extraBedCount != null && extraBedCount > 0 && extraBedPrice != null) {
+            extraBedTotal = extraBedPrice.multiply(BigDecimal.valueOf(extraBedCount))
+                    .multiply(BigDecimal.valueOf(days));
+        }
+
+        BigDecimal totalPrice = roomTotal.add(extraBedTotal).setScale(2, RoundingMode.HALF_UP);
+
+        Map<String, Object> roomTypeInfo = new HashMap<>();
+        roomTypeInfo.put("id", roomType.getId());
+        roomTypeInfo.put("typeName", roomType.getTypeName());
+        roomTypeInfo.put("basePrice", roomType.getBasePrice());
+        roomTypeInfo.put("weekendPrice", roomType.getWeekendPrice());
+        roomTypeInfo.put("costPrice", roomType.getCostPrice());
+        roomTypeInfo.put("extraBedPrice", extraBedPrice);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("details", details);
+        result.put("roomTypeInfo", roomTypeInfo);
+        result.put("roomTotal", roomTotal.setScale(2, RoundingMode.HALF_UP));
+        result.put("extraBedTotal", extraBedTotal.setScale(2, RoundingMode.HALF_UP));
+        result.put("totalPrice", totalPrice);
+        result.put("days", days);
+
+        return result;
+    }
+
     public String generateBookingNo() {
         String datetime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         String random = String.format("%04d", new Random().nextInt(10000));
@@ -1042,6 +1127,45 @@ public class BookingService {
                 roomTypeId, roomId, roomNumber, status, checkInDateStart, checkInDateEnd,
                 checkOutDateStart, checkOutDateEnd, bookingSource);
         query.orderBy(BOOKING.CREATE_TIME.desc());
+
+        List<Booking> bookings = bookingMapper.selectListByQuery(query);
+
+        for (Booking booking : bookings) {
+            QueryWrapper detailQuery = QueryWrapper.create()
+                    .from(BookingDetail.class)
+                    .where(BOOKING_DETAIL.BOOKING_ID.eq(booking.getId()))
+                    .orderBy(BOOKING_DETAIL.STAY_DATE.asc());
+            List<BookingDetail> details = bookingDetailMapper.selectListByQuery(detailQuery);
+        }
+
+        return bookings;
+    }
+
+    public List<Booking> exportBookingsWithScope(String bookingNo, Long customerId, String customerName,
+                                                 String customerPhone, Long roomTypeId, Long roomId,
+                                                 String roomNumber, List<Integer> status,
+                                                 LocalDate checkInDateStart, LocalDate checkInDateEnd,
+                                                 LocalDate checkOutDateStart, LocalDate checkOutDateEnd,
+                                                 String bookingSource, String scope, List<Long> ids,
+                                                 Integer pageNum, Integer pageSize) {
+        QueryWrapper query;
+        if ("selected".equals(scope) && ids != null && !ids.isEmpty()) {
+            query = QueryWrapper.create()
+                    .from(Booking.class)
+                    .where(BOOKING.ID.in(ids))
+                    .orderBy(BOOKING.CREATE_TIME.desc());
+        } else if ("current".equals(scope) && pageNum != null && pageSize != null) {
+            query = buildBookingQuery(bookingNo, customerId, customerName, customerPhone,
+                    roomTypeId, roomId, roomNumber, status, checkInDateStart, checkInDateEnd,
+                    checkOutDateStart, checkOutDateEnd, bookingSource);
+            query.orderBy(BOOKING.CREATE_TIME.desc());
+            query.limit((pageNum - 1) * pageSize, pageSize);
+        } else {
+            query = buildBookingQuery(bookingNo, customerId, customerName, customerPhone,
+                    roomTypeId, roomId, roomNumber, status, checkInDateStart, checkInDateEnd,
+                    checkOutDateStart, checkOutDateEnd, bookingSource);
+            query.orderBy(BOOKING.CREATE_TIME.desc());
+        }
 
         List<Booking> bookings = bookingMapper.selectListByQuery(query);
 
